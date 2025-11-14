@@ -35,20 +35,80 @@ following `settings.py` instead:
 Now, when you use `django.core.mail.send_mail`, Azure Communication Email
 service will send the messages by default.
 
-## Disabling Retry Policy
+## Configuring Retry Policy
 
-By default, the Azure SDK will retry failed requests.
-This can cause blocking issues when rate limits are hit, as workers may wait
-for extended periods (an hour or more) trying to send emails.
+By default, the Azure SDK will retry failed requests with exponential backoff
+(up to 10 total retries). This can cause blocking issues when rate limits are
+hit, as workers may wait for extended periods (an hour or more) trying to
+send emails.
 
-To disable retries and fail immediately when rate limits are reached, add this
-setting:
+You can customize the retry behavior by configuring a `RetryPolicy` in your
+`settings.py`:
 
-    AZURE_COMMUNICATION_RETRY_POLICY = 'no_retries'
+```python
+from azure.core.pipeline.policies import RetryPolicy
 
-This will cause the EmailClient to raise an `HttpResponseError` immediately if
-the rate limit has been hit, preventing your application from becoming
-unresponsive due to blocked workers.
+# Example 1: Disable retries completely (fail immediately)
+AZURE_COMMUNICATION_RETRY_POLICY = RetryPolicy.no_retries()
+
+# Example 2: Reduce retries for faster failure (3 retries instead of 10)
+AZURE_COMMUNICATION_RETRY_POLICY = RetryPolicy(
+    retry_total=3,
+    retry_backoff_factor=0.4,  # Shorter backoff time
+)
+
+# Example 3: Increase retries for better reliability
+AZURE_COMMUNICATION_RETRY_POLICY = RetryPolicy(
+    retry_total=15,
+    retry_backoff_factor=1.0,  # Longer backoff time
+    retry_backoff_max=180,     # Max 3 minutes between retries
+)
+```
+
+You can also pass a `retry_policy` directly when creating the backend:
+
+```python
+from django_azure_communication_email import ACEmailBackend
+from azure.core.pipeline.policies import RetryPolicy
+
+backend = ACEmailBackend(
+    connection_string='...',
+    retry_policy=RetryPolicy.no_retries()
+)
+```
+
+### Common Retry Policy Scenarios
+
+**No retries** - Fail immediately when rate limits or errors occur:
+```python
+AZURE_COMMUNICATION_RETRY_POLICY = RetryPolicy.no_retries()
+```
+This prevents your application from becoming unresponsive due to blocked workers
+waiting for retries.
+
+**Fewer retries** - Balance between reliability and responsiveness:
+```python
+AZURE_COMMUNICATION_RETRY_POLICY = RetryPolicy(
+    retry_total=3,           # Only 3 retries instead of default 10
+    retry_backoff_factor=0.5 # Shorter wait between retries
+)
+```
+Good for applications that need quick failure detection but can tolerate some
+transient errors.
+
+**More retries** - Maximize delivery success for critical emails:
+```python
+AZURE_COMMUNICATION_RETRY_POLICY = RetryPolicy(
+    retry_total=20,            # More retries
+    retry_backoff_factor=1.0,  # Standard backoff
+    retry_backoff_max=300      # Max 5 minutes between retries
+)
+```
+Useful for background jobs or batch email sending where delivery is more
+important than immediate failure notification.
+
+For detailed `RetryPolicy` configuration options, see the
+[Azure SDK documentation](https://learn.microsoft.com/en-us/python/api/azure-core/azure.core.pipeline.policies.retrypolicy?view=azure-python).
 
 ## Running Tests
 To run the tests::
